@@ -1,7 +1,7 @@
 """
 SMBH Mass & Velocity Dispersion Toolkit  (Streamlit)
 Based on the M-sigma relation of Tremaine et al. (2002).
- 
+
 Run locally:
     pip install -r requirements.txt
     streamlit run app.py
@@ -12,17 +12,17 @@ import pandas as pd
 import streamlit as st
 import altair as alt
 from scipy.optimize import least_squares
- 
+
 C_KMS = 299792.458
 G_PC = 4.30091e-3          # pc (km/s)^2 / Msun
 LN10 = np.log(10)
- 
+
 st.set_page_config(page_title="SMBH Mass Toolkit", page_icon="🌌", layout="wide")
 st.title("🌌 Velocity Dispersion & Black Hole Mass Toolkit")
 st.caption("M•–σ relation (Tremaine et al. 2002) · spectral fitting · aperture correction · environment")
- 
+
 trapz = getattr(np, "trapezoid", None) or np.trapz
- 
+
 # ---------------------------------------------------------------- helpers
 CALIBRATIONS = {
     "Tremaine et al. 2002": dict(a=8.13, da=0.06, b=4.02, db=0.32, s0=200.0, eps=0.30),
@@ -31,15 +31,15 @@ CALIBRATIONS = {
     "Kormendy & Ho 2013": dict(a=8.49, da=0.05, b=4.38, db=0.29, s0=200.0, eps=0.29),
     "Custom": dict(a=8.13, da=0.06, b=4.02, db=0.32, s0=200.0, eps=0.30),
 }
- 
- 
+
+
 def msigma(sigma, dsigma, a, da, b, db, s0, eps=0.0):
     x = np.log10(sigma / s0)
     logm = a + b * x
     var = da**2 + (x * db) ** 2 + (b * dsigma / (sigma * LN10)) ** 2 + eps**2
     return logm, np.sqrt(var)
- 
- 
+
+
 def read_spectrum(file):
     raw = file.getvalue().decode("utf-8", errors="ignore")
     df = pd.read_csv(io.StringIO(raw), sep=None, engine="python", comment="#", header=None)
@@ -47,8 +47,8 @@ def read_spectrum(file):
     df = df.iloc[:, :2]
     df.columns = ["wave", "flux"]
     return df.sort_values("wave").reset_index(drop=True)
- 
- 
+
+
 def parse_ranges(text):
     out = []
     for chunk in text.replace(";", ",").split(","):
@@ -60,12 +60,12 @@ def parse_ranges(text):
             except ValueError:
                 pass
     return out
- 
- 
+
+
 def legendre(n, x):
     return [np.polynomial.legendre.Legendre.basis(k)(x) for k in range(n + 1)]
- 
- 
+
+
 def fit_sigma(wave, flux, twave, tflux, z, lam_lo, lam_hi, deg, masks,
               sig_diff=0.0, sig0=150.0):
     """Template-convolution fit (pPXF-like): G = [T * Gauss(V, sigma)] x poly."""
@@ -82,14 +82,14 @@ def fit_sigma(wave, flux, twave, tflux, z, lam_lo, lam_hi, deg, masks,
     g = g / np.nanmedian(g)
     t_log = np.log(twave)
     tf = tflux / np.nanmedian(tflux)
- 
+
     wts = np.ones(n)
     lam = np.exp(loglam)
     for lo, hi in masks:
         wts[(lam >= lo) & (lam <= hi)] = 0.0
     x = np.linspace(-1, 1, n)
     P = np.array(legendre(deg, x)).T
- 
+
     def model(p):
         V, sig = p
         t = np.interp(loglam - V / C_KMS, t_log, tf)      # velocity shift
@@ -102,10 +102,10 @@ def fit_sigma(wave, flux, twave, tflux, z, lam_lo, lam_hi, deg, masks,
         A = P * tc[:, None]
         coef, *_ = np.linalg.lstsq(A * wts[:, None], g * wts, rcond=None)
         return A @ coef
- 
+
     def resid(p):
         return (g - model(p)) * wts
- 
+
     r = least_squares(resid, x0=[0.0, sig0], bounds=([-3000, 5], [3000, 800]),
                       x_scale=[100, 50])
     dof = max(int(wts.sum()) - 2 - (deg + 1), 1)
@@ -119,8 +119,8 @@ def fit_sigma(wave, flux, twave, tflux, z, lam_lo, lam_hi, deg, masks,
     sig_corr = np.sqrt(max(sig**2 - sig_diff**2, 0.0))
     return dict(V=V, sig=sig, dV=err[0], dsig=err[1], sig_corr=sig_corr,
                 lam=lam, g=g, m=model(r.x), wts=wts, chi2=chi2, velscale=velscale)
- 
- 
+
+
 def demo_spectra(sig_true=220.0, v_true=1500.0, z=0.05, snr=60, seed=1):
     rng = np.random.default_rng(seed)
     lines = [(4227.9, 3.0, .25), (4304.4, 5, .25), (4383.5, 3, .25), (4668, 4, .12),
@@ -143,15 +143,15 @@ def demo_spectra(sig_true=220.0, v_true=1500.0, z=0.05, snr=60, seed=1):
     wobs = w * (1 + z)
     return (pd.DataFrame(dict(wave=wobs, flux=gal)),
             pd.DataFrame(dict(wave=w, flux=tmpl)))
- 
- 
+
+
 if "sigma_result" not in st.session_state:
     st.session_state.sigma_result = (200.0, 10.0)
- 
+
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "① Fit σ from spectrum", "② Aperture correction", "③ M• from σ",
     "④ Environment", "⑤ Parameter checklist"])
- 
+
 # =================================================================== TAB 1
 with tab1:
     st.subheader("Measure σ by fitting the broadened template to the galaxy spectrum")
@@ -159,7 +159,7 @@ with tab1:
                 "(mean velocity V, dispersion σ) and *P* a Legendre polynomial continuum.")
     method = st.radio("Method", ["Template fitting (pPXF-like)", "Single absorption-line Gaussian"],
                       horizontal=True)
- 
+
     if method.startswith("Template"):
         c1, c2 = st.columns(2)
         with c1:
@@ -199,23 +199,26 @@ with tab1:
         res = st.session_state.get("fit")
         if res:
             m1, m2, m3, m4 = st.columns(4)
-            m1.metric("σ (km/s)", f"{res['sig_corr']:.1f} ± {res['dsig']:.1f}")
+            m1.metric("sigma", f"{res['sig_corr']:.1f} ± {res['dsig']:.1f}")
             m2.metric("V (km/s)", f"{res['V']:.1f} ± {res['dV']:.1f}")
             m3.metric("Residual variance", f"{res['chi2']:.2e}")
             m4.metric("Pixel scale (km/s)", f"{res['velscale']:.1f}")
-            df = pd.DataFrame({"λ (Å, rest)": res["lam"], "galaxy": res["g"],
+            df = pd.DataFrame({"wavelength": res["lam"], "galaxy": res["g"],
                                "best fit": res["m"], "residual": res["g"] - res["m"]})
-            long = df.melt("λ (Å, rest)", ["galaxy", "best fit"], var_name="curve", value_name="flux")
+            long = df.melt("wavelength", ["galaxy", "best fit"], var_name="curve", value_name="flux")
             top = alt.Chart(long).mark_line().encode(
-                x=alt.X("λ (Å, rest):Q", scale=alt.Scale(zero=False)),
+                x=alt.X("wavelength:Q", scale=alt.Scale(zero=False)),
                 y=alt.Y("flux:Q", scale=alt.Scale(zero=False), title="normalized flux"),
                 color=alt.Color("curve:N", scale=alt.Scale(range=["black", "red"])),
             ).properties(width="container", height=280)
             bot = alt.Chart(df).mark_line(color="green").encode(
-                x=alt.X("λ (Å, rest):Q", scale=alt.Scale(zero=False)),
+                x=alt.X("wavelength:Q", scale=alt.Scale(zero=False)),
                 y=alt.Y("residual:Q", scale=alt.Scale(domain=[-0.15, 0.15]))
             ).properties(width="container", height=100)
-            st.altair_chart(alt.vconcat(top, bot), theme=None)
+            try:
+                st.altair_chart(alt.vconcat(top, bot), theme=None)
+            except Exception:
+                st.line_chart(df.set_index("wavelength")[["galaxy", "best fit"]])
             if (res["wts"] == 0).any():
                 st.caption("Masked regions are excluded from the fit.")
             st.success("σ sent to tab ③ (M• from σ).")
@@ -237,7 +240,7 @@ with tab1:
         if st.button("Send σ to tab ③"):
             st.session_state.sigma_result = (s_int, ds)
             st.success("Sent.")
- 
+
 # =================================================================== TAB 2
 with tab2:
     st.subheader("Luminosity-weighted σ within a metric aperture (Tremaine et al. 2002)")
@@ -251,7 +254,7 @@ with tab2:
     re_ = st.number_input("Effective radius r_e (arcsec)", 0.1, 100.0, 5.0)
     prof = prof.dropna().sort_values("r_arcsec")
     r = prof.r_arcsec.values
- 
+
     def sig_ap(R):
         rr = np.linspace(0, R, 800)
         s = np.interp(rr, r, prof.sigma.values)
@@ -259,7 +262,7 @@ with tab2:
         I = np.interp(rr, r, prof.I_rel.values)
         w = I * rr
         return np.sqrt(trapz((s**2 + v**2) * w, rr) / trapz(w, rr))
- 
+
     if len(prof) >= 2:
         out = pd.DataFrame({"Aperture": ["r_e/8", "r_e/2", "r_e"],
                             "R (arcsec)": [re_ / 8, re_ / 2, re_]})
@@ -270,7 +273,7 @@ with tab2:
             st.success("Sent.")
     st.info("Avoid the empirical σ_c → σ_{r_e/8} power-law extrapolation: Tremaine et al. warn it adds "
             "systematic error. Use σ measured directly in a defined metric aperture.")
- 
+
 # =================================================================== TAB 3
 with tab3:
     st.subheader("Black hole mass from the M•–σ relation")
@@ -287,17 +290,17 @@ with tab3:
     eps = c6.number_input("Intrinsic scatter (dex)", value=p["eps"], format="%.2f")
     s_def, ds_def = st.session_state.sigma_result
     c1, c2 = st.columns(2)
-    sigma = c1.number_input("σ (km/s)", 10.0, 600.0, float(np.clip(round(s_def, 1), 10.0, 600.0)))
+    sigma = c1.number_input("sigma", 10.0, 600.0, float(np.clip(round(s_def, 1), 10.0, 600.0)))
     dsig = c2.number_input("δσ (km/s)", 0.0, 100.0, float(np.clip(round(ds_def, 1), 0.0, 100.0)))
     inc_eps = st.checkbox("Include intrinsic scatter in the uncertainty", True)
     logm, dlogm = msigma(sigma, dsig, a, da, b, db, s0, eps if inc_eps else 0.0)
     M = 10**logm
- 
+
     m1, m2, m3 = st.columns(3)
     m1.metric("log M• (M☉)", f"{logm:.2f} ± {dlogm:.2f}")
     m2.metric("M• (M☉)", f"{M:.3e}")
     m3.metric("Range (1σ)", f"{10**(logm-dlogm):.2e} – {10**(logm+dlogm):.2e}")
- 
+
     st.markdown("#### Derived quantities")
     d1, d2 = st.columns(2)
     D = d1.number_input("Distance D (Mpc) for angular scale (0 = skip)", 0.0, 5000.0, 0.0)
@@ -310,21 +313,24 @@ with tab3:
         "Value": [f"{rh:.2f} pc" + (f"  ({rh/(D*1e6)*206265:.3f} arcsec)" if D > 0 else ""),
                   f"{rs_km:.3e} km  ({rs_km/1.496e8:.2f} AU)", f"{LEdd:.3e} erg/s"]})
     st.dataframe(q, hide_index=True)
- 
+
     xs = np.linspace(50, 450, 100)
-    rows = [{"σ (km/s)": x, "log M•": pp["a"] + pp["b"] * np.log10(x / pp["s0"]), "calibration": name}
+    rows = [{"sigma": x, "logM": pp["a"] + pp["b"] * np.log10(x / pp["s0"]), "calibration": name}
             for name, pp in CALIBRATIONS.items() if name != "Custom" for x in xs]
     lines = alt.Chart(pd.DataFrame(rows)).mark_line().encode(
-        x=alt.X("σ (km/s):Q", scale=alt.Scale(type="log", domain=[50, 450])),
-        y=alt.Y("log M•:Q", scale=alt.Scale(zero=False), title="log M• (M☉)"),
+        x=alt.X("sigma:Q", scale=alt.Scale(type="log", domain=[50, 450]), title="sigma (km/s)"),
+        y=alt.Y("logM:Q", scale=alt.Scale(zero=False), title="log M (Msun)"),
         color="calibration:N")
-    pt = pd.DataFrame({"σ (km/s)": [sigma], "log M•": [logm], "lo": [logm - dlogm], "hi": [logm + dlogm]})
-    point = alt.Chart(pt).mark_point(color="black", filled=True, size=90).encode(x="σ (km/s):Q", y="log M•:Q")
-    err = alt.Chart(pt).mark_rule(color="black").encode(x="σ (km/s):Q", y="lo:Q", y2="hi:Q")
-    st.altair_chart((lines + err + point).properties(width="container", height=320), theme=None)
+    pt = pd.DataFrame({"sigma": [sigma], "logM": [logm], "lo": [logm - dlogm], "hi": [logm + dlogm]})
+    point = alt.Chart(pt).mark_point(color="black", filled=True, size=90).encode(x="sigma:Q", y="logM:Q")
+    err = alt.Chart(pt).mark_rule(color="black").encode(x="sigma:Q", y="lo:Q", y2="hi:Q")
+    try:
+        st.altair_chart((lines + err + point).properties(width="container", height=320), theme=None)
+    except Exception:
+        st.line_chart(pd.DataFrame(rows).pivot(index="sigma", columns="calibration", values="logM"))
     st.caption("Alternative calibration coefficients are quoted from memory of the literature – "
                "verify against the original papers before publishing.")
- 
+
 # =================================================================== TAB 4
 with tab4:
     st.subheader("Radio-galaxy environment")
@@ -348,7 +354,7 @@ with tab4:
     verdict = ("Likely rich cluster" if score >= 4 else "Group / poor cluster" if score >= 2
                else "Probably field")
     st.metric("Evidence score", f"{score}/6", verdict)
- 
+
 # =================================================================== TAB 5
 with tab5:
     st.subheader("What you need to measure σ")
@@ -368,4 +374,3 @@ with tab5:
 - **Distance** for converting r_h to arcsec
 - Beware: inside r_h the black hole itself can raise σ by >15 %
 """)
- 
